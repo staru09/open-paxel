@@ -21,6 +21,18 @@ def _which(name: str) -> str | None:
     return shutil.which(name)
 
 
+def _npm_argv(*args: str) -> list[str]:
+    """Build an argv that can launch npm on Windows and Unix.
+
+    Bare ``npm`` fails under ``CreateProcess`` on Windows because the shim is
+    ``npm.cmd`` (a batch file). Route through ``cmd /c`` there.
+    """
+    npm = _which("npm") or "npm"
+    if sys.platform == "win32":
+        return ["cmd", "/c", npm, *args]
+    return [npm, *args]
+
+
 def _stop_all() -> None:
     for p in procs:
         if p.poll() is None:
@@ -71,7 +83,7 @@ def run_dev(
             sys.exit(1)
         if not (FRONTEND / "node_modules").exists():
             print("Installing frontend dependencies (npm install)…")
-            subprocess.run(["npm", "install"], cwd=FRONTEND, check=True)
+            subprocess.run(_npm_argv("install"), cwd=FRONTEND, check=True)
 
     signal.signal(signal.SIGINT, _handle_signal)
     if hasattr(signal, "SIGTERM"):
@@ -95,15 +107,16 @@ def run_dev(
         procs.append(_popen(backend_cmd))
 
     if not backend_only:
-        frontend_cmd = [
-            "npm",
+        frontend_cmd = _npm_argv(
             "run",
             "dev",
             "--",
+            "--host",
+            "127.0.0.1",
             "--port",
             str(frontend_port),
             "--strictPort",
-        ]
+        )
         print(f"Starting frontend → http://127.0.0.1:{frontend_port}")
         procs.append(_popen(frontend_cmd, cwd=FRONTEND))
 
