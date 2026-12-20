@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from pathlib import Path
 
 from open_paxel.db.models import (
@@ -12,7 +11,14 @@ from open_paxel.db.models import (
     init_db,
     make_engine,
 )
-from open_paxel.models.domain import BuilderProfile, ProcessingJob, ProcessingJobFileResult, SessionReport, UploadReport
+from open_paxel.models.domain import (
+    BuilderProfile,
+    ProcessingJob,
+    ProcessingJobFileResult,
+    SessionReport,
+    UploadReport,
+    utcnow,
+)
 from open_paxel.models.pipeline_models import PipelineArtifacts
 from open_paxel.profile.aggregate import build_profile
 
@@ -35,7 +41,6 @@ class SQLiteRepository:
             )
             session.merge(row)
             session.commit()
-        self._refresh_profile_cache()
 
     def get_report(self, session_id: str) -> SessionReport | None:
         with self.Session() as session:
@@ -55,7 +60,7 @@ class SQLiteRepository:
             row.title = report.title
             row.report_json = report.model_dump(mode="json")
             session.commit()
-        self._refresh_profile_cache()
+        self.refresh_profile()
         return report
 
     def list_reports(self, limit: int = 100, offset: int = 0) -> list[SessionReport]:
@@ -77,7 +82,7 @@ class SQLiteRepository:
         upload_id = str(uuid.uuid4())
         upload = UploadReport(
             id=upload_id,
-            created_at=datetime.utcnow(),
+            created_at=utcnow(),
             session_count=len(session_ids),
             project_paths=sorted(set(project_paths)),
             session_ids=session_ids,
@@ -97,7 +102,6 @@ class SQLiteRepository:
                 if row:
                     row.upload_id = upload_id
             session.commit()
-        self._refresh_profile_cache()
         return upload
 
     def get_upload(self, upload_id: str) -> UploadReport | None:
@@ -145,17 +149,28 @@ class SQLiteRepository:
             row.pipeline_json = artifacts.model_dump(mode="json")
             session.commit()
 
-    def get_profile(self) -> BuilderProfile:
+    def _cached_profile(self) -> BuilderProfile | None:
         with self.Session() as session:
             cached = session.get(ProfileRow, 1)
-            if cached:
-                return BuilderProfile.model_validate(cached.profile_json)
-        return self._refresh_profile_cache()
+            return BuilderProfile.model_validate(cached.profile_json) if cached else None
 
-    def _refresh_profile_cache(self) -> BuilderProfile:
-        reports = self.list_reports(limit=10_000)
-        uploads = self.list_uploads()
-        profile = build_profile(reports, uploads)
+    def get_profile(self) -> BuilderProfile:
+        return self._cached_profile() or self.refresh_profile()
+
+    def refresh_profile(self) -> BuilderProfile:
+        """Rebuild the heuristic profile outside a batch run.
+
+        Keeps the LLM narrative and pipeline artifacts from the last batch; the next
+        upload regenerates them.
+        """
+        profile = build_profile(self.list_reports(limit=10_000), self.list_uploads())
+        if cached := self._cached_profile():
+            profile = profile.model_copy(
+                update={
+                    "narrative": cached.narrative,
+                    "pipeline_artifacts": cached.pipeline_artifacts,
+                }
+            )
         self.save_profile_cache(profile)
         return profile
 
@@ -169,9 +184,6 @@ class SQLiteRepository:
                 )
             )
             session.commit()
-
-    def all_reports_for_profile(self) -> list[SessionReport]:
-        return self.list_reports(limit=10_000)
 
     def clear_ephemeral_state(self) -> int:
         """Remove in-flight upload jobs (ephemeral testing mode)."""
@@ -206,7 +218,7 @@ class SQLiteRepository:
         results: list[ProcessingJobFileResult] | None = None,
     ) -> ProcessingJob:
         job_id = str(uuid.uuid4())
-        now = datetime.utcnow()
+        now = utcnow()
         initial_results = [r.model_dump(mode="json") for r in (results or [])]
         row = ProcessingJobRow(
             id=job_id,
@@ -260,7 +272,7 @@ class SQLiteRepository:
             calls = list(row.openai_calls_json or [])
             calls.append(call)
             row.openai_calls_json = calls[-200:]
-            row.updated_at = datetime.utcnow()
+            row.updated_at = utcnow()
             session.commit()
 
     def append_job_log(self, job_id: str, message: str) -> None:
@@ -271,7 +283,7 @@ class SQLiteRepository:
             logs = list(row.logs_json or [])
             logs.append(message)
             row.logs_json = logs[-100:]
-            row.updated_at = datetime.utcnow()
+            row.updated_at = utcnow()
             session.commit()
 
     def update_job(self, job_id: str, **fields) -> None:
@@ -285,5 +297,5 @@ class SQLiteRepository:
             for key, value in fields.items():
                 if hasattr(row, key):
                     setattr(row, key, value)
-            row.updated_at = datetime.utcnow()
+            row.updated_at = utcnow()
             session.commit()
