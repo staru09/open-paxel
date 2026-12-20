@@ -309,6 +309,45 @@ label, and that stay grounded in evidence.
 - [ ] **Shareable card.** A one-line summary plus the axes as an image or page section that
   users can share; the demo site can show it.
 
+## Hosted web app, persistent database & leaderboard
+
+**Goal:** let users sign in online, sync and store their builder profile across machines,
+and optionally appear on a public leaderboard — without ever uploading raw transcripts.
+
+### Persistent online database
+
+- [ ] **Pick managed Postgres** (e.g. Supabase or Neon) so storage and auth live in one place.
+- [ ] **Schema:** `users`, `profiles` (aggregated `BuilderProfile`, dimensions, archetype,
+  `visibility`), and `session_summaries` keyed by `(user_id, source_agent, session_id)` —
+  store derived scores and metrics only, never raw transcripts.
+- [ ] **Sync path:** add `open-paxel push` (using a user token) and a hosted API endpoint to
+  upsert a user's profile and session summaries without duplicates.
+- [ ] **Privacy & deletion:** private by default, opt-in public profile link (`/u/<handle>`),
+  and one-click delete-my-data.
+
+### Web app with GitHub / Google login
+
+- [ ] **OAuth sign-in:** GitHub and Google login via managed auth (Supabase Auth / Auth.js —
+  avoid rolling custom auth).
+- [ ] **Reuse the existing dashboard (`frontend/`):** point it at the hosted API with
+  authenticated routes for Profile, Sessions, and Settings.
+- [ ] **Account settings:** pick public handle, toggle profile/leaderboard visibility,
+  generate/revoke a CLI sync token, and delete account.
+- [ ] **Deployment:** host frontend and API (e.g. Vercel/Cloudflare Pages + Fly.io/Railway)
+  with CI deploys from `main`.
+
+### Leaderboard (opt-in)
+
+- [ ] **Opt-in public leaderboard:** list only users who explicitly enable leaderboard
+  visibility.
+- [ ] **Rankings & filters:** sort by dimension (`steering`, `execution`, `engineering`,
+  `product_instinct`, `planning`) or archetype, with time windows (30d / all-time).
+- [ ] **Fairness guardrails:** enforce a minimum session count and `scorer_version` filter
+  (from the research & merging sections above) so 1-session or mismatched-model profiles
+  don't skew rankings; display session count and confidence alongside each row.
+- [ ] **Profile links:** click any leaderboard row to view their public profile / shareable
+  card.
+
 ## Also fixed during the refactor
 
 - [x] `openai_api_key` in `config.toml` (written by `init-config`) was ignored: aliased fields
